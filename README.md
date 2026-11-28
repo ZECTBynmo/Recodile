@@ -1,6 +1,12 @@
+<img src="docs/images/icon.png" alt="Recodile app icon" width="96" height="96">
+
 # Recodile
 
 A native macOS recorder built with Swift, SwiftUI, AppKit, ScreenCaptureKit, and AVFoundation. No third-party runtime dependencies.
+
+![Recodile’s expanded recorder with window capture, camera and microphone selectors, system audio, and a live source preview](docs/images/recorder.jpg)
+
+*Choose a display, window, or area, check the preview, and record. Screenshots use sample footage and synthetic audio.*
 
 ## Run
 
@@ -27,6 +33,8 @@ Alternatively, open `Recodile.xcodeproj`, select **Recodile**, and run. The app 
 
 ### Compact recorder
 
+![Recodile’s compact floating bar with capture source, microphone, camera, system audio, options, expand, and Record controls](docs/images/compact.jpg)
+
 Click **Compact** in the toolbar, or press **⌘⇧M**, to switch to a movable floating bar without a preview. The bar includes display/window/area selection, microphone and camera menus, system audio, recording options, and Record. The expand button returns to the full recorder with the same capture settings.
 
 Stopping a recording opens the full preview/editor. **New recording** returns to the mode you last chose, and that preference is remembered across launches. Area selection and countdown cancellation also return to the bar when recording in compact mode.
@@ -38,6 +46,10 @@ The native toolbar contains Recordings, Compact, and Record. Capture-source and 
 The source preview refreshes approximately once per second while the expanded recorder is visible. Preview and microphone monitoring stop when the UI is hidden, compact, or recording. Permission, loading, missing-source, missing-area, and preview-failure states have distinct messages. A preview-only failure can still permit recording, while a disconnected source disables Record and never silently selects another source. Window capture requires an explicit window selection.
 
 ### Timeline editor
+
+![Recodile’s editor with video thumbnails, separate microphone and system audio waveforms, playback controls, timeline zoom, and audio gain and fade settings](docs/images/editor.jpg)
+
+*Trim and arrange video and audio independently, then export the finished edit.*
 
 - Video clips show actual captured frames, decoded on demand for the visible range and retained in a bounded memory cache. Click a clip to select and seek; drag to move it; drag either edge to trim. Trims stop at media boundaries, neighboring clips, and a one-frame minimum. The ruler's scale stays stable during edits; **Fit** reframes the edited duration.
 - Playback controls and the full-recording scrubber remain visible below the preview. **Space** plays/pauses; **← / →** step one frame; **Shift + ← / →** step one second. Start/end buttons, preview mute, and playback speed controls are always available. Preview mute/speed do not affect export.
