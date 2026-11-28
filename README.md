@@ -4,13 +4,23 @@
 
 A native macOS recorder built with Swift, SwiftUI, AppKit, ScreenCaptureKit, and AVFoundation. No third-party runtime dependencies.
 
+[Download for macOS](https://github.com/ZECTBynmo/Recodile/releases/latest/download/Recodile-macOS-universal.dmg) · [Installation](#download) · [Release notes](https://github.com/ZECTBynmo/Recodile/releases/latest)
+
 ![Recodile’s expanded recorder with window capture, camera and microphone selectors, system audio, and a live source preview](docs/images/recorder.jpg)
 
 *Choose a display, window, or area, check the preview, and record. Screenshots use sample footage and synthetic audio.*
 
-## Run
+## Download
 
-Requires macOS 15+ and Xcode 16+ with its command-line tools installed. The scripts use `/Applications/Xcode.app` without changing your global `xcode-select` setting. Set `DEVELOPER_DIR` if Xcode is elsewhere.
+**[Download Recodile for macOS](https://github.com/ZECTBynmo/Recodile/releases/latest/download/Recodile-macOS-universal.dmg)** — macOS 15+, Apple silicon and Intel. No Xcode required.
+
+Open the DMG and drag **Recodile** to **Applications**. A ZIP and SHA-256 checksums are also available on the [releases page](https://github.com/ZECTBynmo/Recodile/releases/latest).
+
+The app is currently ad-hoc signed and **not notarized by Apple**. If macOS blocks the first launch, attempt to open Recodile, then use **System Settings → Privacy & Security → Open Anyway**. See [Apple's instructions](https://support.apple.com/en-us/102445). Allow **Screen & System Audio Recording** when prompted; microphone and camera permissions are optional.
+
+## Build from source
+
+Requires macOS 15+ and Xcode 26+ with its command-line tools installed. The scripts use `/Applications/Xcode.app` without changing your global `xcode-select` setting. Set `DEVELOPER_DIR` if Xcode is elsewhere.
 
 ```sh
 ./scripts/build.sh --run
@@ -102,7 +112,7 @@ For manual capture QA, `scripts/CaptureCheck.swift` provides a separate animated
 
 The editor supports one screen-video lane with multiple clips and independent audio lanes. It does not yet include multiple imported video sources, transitions, automatic zooms, cursor smoothing, capture pause/resume, crash recovery, device mockups, or sharing/upload. Cursor/click effects are baked into screen capture; camera placement is currently fixed at bottom-right. Undo history is session-local; saved timeline edits persist across launches.
 
-Development builds use ad-hoc signing. Distribution still needs a stable Developer ID identity, hardened runtime validation, notarization, and packaging. Xcode and script builds may appear as distinct permission requests if their signing requirements differ.
+Development and public builds currently use ad-hoc signing. Downloadable releases include universal DMG/ZIP packages; Developer ID signing and notarization remain to be configured. See [Releasing Recodile](docs/RELEASING.md) for the release process. Xcode and script builds may appear as distinct permission requests if their signing requirements differ.
 
 ## License
 
