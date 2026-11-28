@@ -1,0 +1,35 @@
+# SwiftPM and local build output
+.build/
+.swiftpm/
+/build/
+DerivedData/
+*.dSYM/
+*.xcarchive/
+*.xcresult/
+*.xccoverage
+*.xccovreport
+*.xccovarchive
+*.log
+
+# Xcode user settings (shared schemes stay versioned)
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+
+# macOS and editor temporary files
+.DS_Store
+.AppleDouble
+._*
+*~
+*.swp
+*.swo
+
+# Local environment and signing credentials
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>CFBundleDisplayName</key><string>Recodile</string>
+    <key>CFBundleName</key><string>Recodile</string>
+    <key>CFBundleIdentifier</key><string>app.recodile.mac</string>
+    <key>CFBundleExecutable</key><string>Recodile</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSScreenCaptureUsageDescription</key><string>Recodile records the display, window, or area you choose when you start a recording.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Recodile records your microphone when you enable it for a recording.</string>
+    <key>NSCameraUsageDescription</key><string>Recodile records your camera when you enable the camera overlay.</string>
+    <key>NSCameraUseContinuityCameraDeviceType</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict></plist>
