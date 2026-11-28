@@ -82,7 +82,9 @@ Use the Bite Window menu-bar icon to show the recorder/preview, choose full or c
 
 ### App icons
 
-`Resources/AppIcon.icns` supplies the Finder/Dock icon, and `Resources/BiteWindow.png` supplies the in-app marks and monochrome menu-bar template. Both the Xcode project and build script bundle these files directly.
+`Resources/AppIcon.icns` supplies the Finder/Dock icon. `Resources/BiteWindow.png` is the full-color artwork; the body and eye layers keep its red eye intact when the app and menu bar adapt to light/dark appearances. Both the Xcode project and build script bundle these assets directly.
+
+After changing the artwork, run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift scripts/GenerateIcons.swift` from the repository root to regenerate the icon sizes, appearance layers, and README icon.
 
 ## Storage and architecture
 

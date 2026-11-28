@@ -12,6 +12,7 @@ mv -f "$app/Contents/MacOS/.Recodile-new" "$app/Contents/MacOS/Recodile"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
 cp Resources/BiteWindow.png "$app/Contents/Resources/"
+cp Resources/BiteWindowBody.png Resources/BiteWindowEye.png "$app/Contents/Resources/"
 # A stable designated requirement helps macOS recognize the same development app
 # between local builds. Use a Developer ID identity for distribution.
 codesign --force --sign "${CODE_SIGN_IDENTITY:--}" --entitlements Resources/Recodile.entitlements \

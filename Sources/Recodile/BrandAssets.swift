@@ -2,18 +2,26 @@ import SwiftUI
 
 /// The supplied Bite Window artwork is shared by the app, Dock, and menu bar.
 enum BrandAssets {
-    static let mark: NSImage = load("BiteWindow", extension: "png")
+    static let body: NSImage = load("BiteWindowBody", extension: "png")
+    static let eye: NSImage = load("BiteWindowEye", extension: "png")
     static let appIcon: NSImage = load("AppIcon", extension: "icns")
 
-    static let menuBarIcon: NSImage = {
-        let image = mark.copy() as! NSImage
-        image.size = NSSize(width: 22, height: 22)
-        // Use the artwork's alpha silhouette so macOS supplies the correct menu-bar
-        // color in light/dark appearances and against different wallpapers.
-        image.isTemplate = true
+    static func menuBarIcon(recording: Bool, highlighted: Bool, appearance: NSAppearance) -> NSImage {
+        let image = NSImage(size: NSSize(width: 22, height: 22))
+        appearance.performAsCurrentDrawingAppearance {
+            image.lockFocus()
+            let rect = NSRect(origin: .zero, size: image.size)
+            body.draw(in: rect)
+            let tint: NSColor = highlighted ? .selectedMenuItemTextColor : (recording ? .systemRed : .labelColor)
+            tint.setFill()
+            rect.fill(using: .sourceAtop)
+            eye.draw(in: rect)
+            image.unlockFocus()
+        }
+        image.isTemplate = false
         image.accessibilityDescription = "Recodile"
         return image
-    }()
+    }
 
     static let markColor = Color(nsColor: NSColor(name: nil) { appearance in
         if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
@@ -35,10 +43,14 @@ enum BrandAssets {
 struct BrandMark: View {
     var size: CGFloat = 28
     var body: some View {
-        Image(nsImage: BrandAssets.mark)
-            .resizable().renderingMode(.template).scaledToFit()
-            .foregroundStyle(BrandAssets.markColor)
-            .frame(width: size, height: size)
-            .accessibilityLabel("Recodile")
+        ZStack {
+            Image(nsImage: BrandAssets.body)
+                .resizable().renderingMode(.template).scaledToFit()
+                .foregroundStyle(BrandAssets.markColor)
+            Image(nsImage: BrandAssets.eye)
+                .resizable().renderingMode(.original).scaledToFit()
+        }
+        .frame(width: size, height: size)
+        .accessibilityElement(children: .ignore).accessibilityLabel("Recodile")
     }
 }

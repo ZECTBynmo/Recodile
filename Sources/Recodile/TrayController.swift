@@ -8,14 +8,22 @@ final class TrayController {
     private let model: AppModel
     private let item: NSStatusItem
     private var changes: AnyCancellable?
+    private var appearanceObservation: NSKeyValueObservation?
+    private var highlightObservation: NSKeyValueObservation?
+    private var displayedRecordingState: Bool?
 
     init(model: AppModel) {
         self.model = model
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.autosaveName = "RecodileMenuBarItem"
         item.menu = NSHostingMenu(rootView: TrayMenu(model: model))
-        item.button?.image = BrandAssets.menuBarIcon
         item.button?.setAccessibilityLabel("Recodile")
+        appearanceObservation = item.button?.observe(\.effectiveAppearance) { [weak self] _, _ in
+            Task { @MainActor in self?.updateStatus(forceImageRefresh: true) }
+        }
+        highlightObservation = item.button?.observe(\.isHighlighted) { [weak self] _, _ in
+            Task { @MainActor in self?.updateStatus(forceImageRefresh: true) }
+        }
         updateStatus()
         changes = model.objectWillChange.sink { [weak self] in
             // Published values change immediately after objectWillChange is sent.
@@ -34,9 +42,13 @@ final class TrayController {
         }
     }
 
-    private func updateStatus() {
+    private func updateStatus(forceImageRefresh: Bool = false) {
         let recording = model.phase == .recording
-        item.button?.contentTintColor = recording ? .systemRed : nil
+        if let button = item.button, forceImageRefresh || displayedRecordingState != recording {
+            button.image = BrandAssets.menuBarIcon(recording: recording, highlighted: button.isHighlighted,
+                                                  appearance: button.effectiveAppearance)
+            displayedRecordingState = recording
+        }
         item.button?.toolTip = recording ? "Recodile — Recording" : "Recodile"
         item.button?.setAccessibilityHelp(recording ? "Recording in progress" : "Recording controls and windows")
     }
