@@ -22,6 +22,8 @@ public struct Recording: Codable, Identifiable, Equatable, Sendable {
     public var height: Int
     public var frameRate: Int
     public var cameraOffset: Double?
+    /// nil identifies older/imported recordings whose audio lives in screen.mp4.
+    public var audioSources: [RecordedAudio]?
     public var directory: URL
 
     public var screenURL: URL { directory.appendingPathComponent("screen.mp4") }
@@ -31,7 +33,7 @@ public struct Recording: Codable, Identifiable, Equatable, Sendable {
 
     public init(id: UUID = UUID(), title: String, duration: Double = 0,
                 width: Int = 0, height: Int = 0, frameRate: Int = 30,
-                cameraOffset: Double? = nil, directory: URL) {
+                cameraOffset: Double? = nil, audioSources: [RecordedAudio]? = nil, directory: URL) {
         self.id = id
         self.title = title
         self.createdAt = Date()
@@ -40,7 +42,17 @@ public struct Recording: Codable, Identifiable, Equatable, Sendable {
         self.height = height
         self.frameRate = frameRate
         self.cameraOffset = cameraOffset
+        self.audioSources = audioSources
         self.directory = directory
+    }
+}
+
+public struct RecordedAudio: Codable, Equatable, Sendable {
+    public var kind: TimelineSource.Kind
+    public var filename: String
+    public var offset: Double
+    public init(kind: TimelineSource.Kind, filename: String, offset: Double) {
+        self.kind = kind; self.filename = filename; self.offset = offset
     }
 }
 
@@ -81,6 +93,23 @@ public struct RecordingStore {
             recording.directory = directory
             return recording
         }.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    public func saveProject(_ project: TimelineProject, for recording: Recording) throws {
+        try project.validate()
+        guard project.recordingID == recording.id else { throw TimelineError.wrongRecording }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(project).write(to: recording.directory.appendingPathComponent("edits.json"), options: .atomic)
+    }
+
+    public func loadProject(for recording: Recording) throws -> TimelineProject? {
+        let url = recording.directory.appendingPathComponent("edits.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let project = try JSONDecoder().decode(TimelineProject.self, from: Data(contentsOf: url))
+        guard project.recordingID == recording.id else { throw TimelineError.wrongRecording }
+        try project.validate()
+        return project
     }
 }
 

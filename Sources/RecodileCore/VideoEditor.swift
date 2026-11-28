@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 import AppKit
 
-public enum Backdrop: String, CaseIterable, Identifiable, Sendable {
+public enum Backdrop: String, CaseIterable, Identifiable, Codable, Sendable {
     case none = "None", paper = "Paper", lavender = "Lavender", midnight = "Midnight"
     public var id: Self { self }
     private static let colors: [Backdrop: CGColor] = [
@@ -56,10 +56,12 @@ public struct PreparedVideo {
     public let asset: AVComposition
     public let videoComposition: AVVideoComposition
     public let duration: Double
+    public var audioMix: AVAudioMix? = nil
 
     public func playerItem() -> AVPlayerItem {
         let item = AVPlayerItem(asset: asset)
         item.videoComposition = videoComposition
+        item.audioMix = audioMix
         return item
     }
 }
@@ -163,6 +165,7 @@ public final class VideoExporter {
             try? FileManager.default.removeItem(at: temporary)
         }
         export.videoComposition = video.videoComposition
+        export.audioMix = video.audioMix
         export.timeRange = range
         export.shouldOptimizeForNetworkUse = true
         try await export.export(to: temporary, as: .mp4)

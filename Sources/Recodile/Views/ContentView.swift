@@ -11,6 +11,10 @@ let recorderAccent = Color(nsColor: NSColor(name: nil) { appearance in
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
+    @State private var inspectorVisible = true
+    @State private var inspectorTab = "Clip"
+    @State private var timelineFraction = 0.52
+    @State private var resizeStart: Double?
     private var isEditor: Bool { model.phase == .preview || model.phase == .exporting }
 
     var body: some View {
@@ -18,7 +22,7 @@ struct ContentView: View {
             if isEditor { editorLayout }
             else { CaptureSetupView(model: model) }
         }
-        .frame(minWidth: 820, minHeight: 560)
+        .frame(minWidth: isEditor ? 1000 : 820, minHeight: isEditor ? 720 : 560)
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(recorderAccent)
         .toolbar { windowToolbar }
@@ -32,25 +36,66 @@ struct ContentView: View {
     }
 
     private var editorLayout: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text(model.recording?.title ?? "Recording").font(.headline).lineLimit(1)
-                    Spacer()
-                    Text("Preview").font(.subheadline).foregroundStyle(.secondary)
+        GeometryReader { geometry in
+            let timelineHeight = min(max(290, geometry.size.height * timelineFraction), geometry.size.height - 280)
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    VStack(spacing: 12) {
+                        HStack {
+                            Text(model.recording?.title ?? "Recording").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Spacer()
+                            Label(model.editorSaveMessage, systemImage: "checkmark.circle")
+                                .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        editorStage
+                        PreviewTransportView(model: model)
+                    }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if inspectorVisible {
+                        Divider()
+                        VStack(spacing: 0) {
+                            Picker("Inspector", selection: $inspectorTab) {
+                                Text("Clip").tag("Clip")
+                                Text("Video").tag("Video")
+                            }.pickerStyle(.segmented).labelsHidden().padding(12)
+                            Divider()
+                            if inspectorTab == "Clip" {
+                                if let clip = model.selectedClip, let track = model.selectedTrack {
+                                    ClipInspector(model: model, clip: clip, track: track)
+                                } else {
+                                    VStack(alignment: .leading, spacing: 12) {
+                                        Image(systemName: "cursorarrow.click").font(.title2).foregroundStyle(.secondary)
+                                        Text("Select a clip").font(.headline)
+                                        Text("Click a video or audio clip to adjust timing, volume, and fades.").font(.callout).foregroundStyle(.secondary)
+                                        Spacer()
+                                    }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            } else {
+                                ScrollView { VStack(alignment: .leading, spacing: 16) { editorOptions }.padding(16) }
+                            }
+                        }.frame(width: 252).background(Color(nsColor: .controlBackgroundColor))
+                    }
+                }.frame(maxHeight: .infinity)
+                ZStack {
+                    Color(nsColor: .separatorColor).opacity(0.35)
+                    Capsule().fill(.secondary.opacity(0.5)).frame(width: 34, height: 3)
+                }.frame(height: 9).contentShape(Rectangle())
+                    .onHover { if $0 { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
+                    .gesture(DragGesture().onChanged { value in
+                        if resizeStart == nil { resizeStart = timelineHeight }
+                        let height = min(geometry.size.height - 280, max(290, (resizeStart ?? timelineHeight) - value.translation.height))
+                        timelineFraction = height / geometry.size.height
+                    }.onEnded { _ in resizeStart = nil })
+                    .accessibilityLabel("Resize timeline").accessibilityAdjustableAction {
+                        timelineFraction = min(0.7, max(0.3, timelineFraction + ($0 == .increment ? 0.05 : -0.05)))
+                    }.help("Drag to resize the timeline")
+                if model.project != nil {
+                    TimelineEditorView(model: model).frame(height: timelineHeight)
+                } else {
+                    ContentUnavailableView("No edit project", systemImage: "film.stack",
+                        description: Text("Open a recording to start editing.")).frame(height: timelineHeight)
                 }
-                editorStage
-                trimControls
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) { editorOptions }.padding(20)
-            }
-            .frame(width: 270)
-            .background(Color(nsColor: .controlBackgroundColor))
-        }
+        }.onChange(of: model.selectedClipID) { _, id in if id != nil { inspectorTab = "Clip" } }
     }
 
     @ToolbarContentBuilder private var windowToolbar: some ToolbarContent {
@@ -74,6 +119,8 @@ struct ContentView: View {
                 if isEditor {
                     Button { model.newRecording() } label: { Label("New Recording", systemImage: "plus") }
                         .disabled(model.phase == .exporting)
+                    Button { inspectorVisible.toggle() } label: { Image(systemName: "sidebar.right") }
+                        .help(inspectorVisible ? "Hide inspector" : "Show inspector").accessibilityLabel("Toggle inspector")
                 } else {
                     Button { model.toggleRecorderMode() } label: {
                         Label("Compact", systemImage: "rectangle.compress.vertical")
@@ -91,7 +138,7 @@ struct ContentView: View {
                         Label("Export…", systemImage: "square.and.arrow.up").fontWeight(.semibold)
                     }
                     .buttonStyle(RecorderPrimaryButtonStyle())
-                    .disabled(model.phase != .preview || model.preparingPreview || model.player == nil)
+                    .disabled(model.phase != .preview || model.preparingPreview || model.isImportingAudio || model.player == nil)
                 } else {
                     Button { model.beginRecording() } label: {
                         Label("Record", systemImage: "record.circle").fontWeight(.semibold)
@@ -134,39 +181,6 @@ struct ContentView: View {
         .accessibilityLabel("Recording preview")
     }
 
-    private var trimControls: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("Trim", systemImage: "scissors").font(.system(size: 12, weight: .semibold))
-                Spacer()
-                Text("\(TimeLabel.string(model.edits.trimEnd - model.edits.trimStart)) selected")
-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                Button("Reset") {
-                    model.edits.trimStart = 0
-                    model.edits.trimEnd = model.recording?.duration ?? 0
-                    model.updateTrim()
-                }.buttonStyle(.link).font(.system(size: 11))
-            }
-            HStack(spacing: 12) {
-                Text("Start").frame(width: 30, alignment: .leading)
-                Slider(value: $model.edits.trimStart, in: 0...max(0.001, model.edits.trimEnd - 0.1))
-                    .accessibilityLabel("Trim start")
-                Text(TimeLabel.string(model.edits.trimStart)).monospacedDigit().frame(width: 48, alignment: .trailing)
-            }
-            HStack(spacing: 12) {
-                Text("End").frame(width: 30, alignment: .leading)
-                Slider(value: $model.edits.trimEnd, in: min(model.edits.trimStart + 0.1, model.recording?.duration ?? 0.1)...max(0.1, model.recording?.duration ?? 0.1))
-                    .accessibilityLabel("Trim end")
-                Text(TimeLabel.string(model.edits.trimEnd)).monospacedDigit().frame(width: 48, alignment: .trailing)
-            }
-        }
-        .font(.system(size: 11)).padding(16)
-        .background(.background, in: RoundedRectangle(cornerRadius: 12))
-        .onChange(of: model.edits.trimStart) { _, _ in model.updateTrim() }
-        .onChange(of: model.edits.trimEnd) { _, _ in model.updateTrim() }
-        .disabled(model.phase == .exporting)
-    }
-
     private var editorOptions: some View {
         Group {
             VStack(alignment: .leading, spacing: 14) {
@@ -186,26 +200,23 @@ struct ContentView: View {
                 HStack(spacing: 12) {
                     ForEach(Backdrop.allCases) { backdrop in
                         Button {
-                            model.edits.backdrop = backdrop
-                            model.exportedURL = nil
-                            Task { await model.rebuildPreview() }
+                            model.changeProject { $0.backdrop = backdrop }
                         } label: {
                             RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: backdrop.color))
                                 .frame(width: 44, height: 34)
                                 .overlay {
                                     if backdrop == .none { Image(systemName: "nosign").font(.system(size: 14)).foregroundStyle(.white.opacity(0.65)) }
                                 }
-                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(model.edits.backdrop == backdrop ? recorderAccent : .primary.opacity(0.12), lineWidth: model.edits.backdrop == backdrop ? 3 : 1))
+                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(model.project?.backdrop == backdrop ? recorderAccent : .primary.opacity(0.12), lineWidth: model.project?.backdrop == backdrop ? 3 : 1))
                         }.buttonStyle(.plain).help(backdrop.rawValue).accessibilityLabel("\(backdrop.rawValue) background")
                     }
                 }
-                Text(model.edits.backdrop.rawValue).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(model.project?.backdrop.rawValue ?? "None").font(.system(size: 11)).foregroundStyle(.secondary)
                 if model.recording?.cameraURL != nil {
-                    Toggle("Camera overlay", isOn: $model.edits.showCamera).toggleStyle(.switch).controlSize(.small)
-                        .onChange(of: model.edits.showCamera) { _, _ in
-                            model.exportedURL = nil
-                            Task { await model.rebuildPreview() }
-                        }
+                    Toggle("Camera overlay", isOn: Binding(
+                        get: { model.project?.showCamera ?? true },
+                        set: { value in model.changeProject { $0.showCamera = value } }
+                    )).toggleStyle(.switch).controlSize(.small)
                 }
             }
             Divider()
@@ -276,8 +287,10 @@ private struct NativePlayer: NSViewRepresentable {
     let player: AVPlayer
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
-        view.controlsStyle = .inline
-        view.showsFullScreenToggleButton = true
+        view.controlsStyle = .none
+        view.showsFullScreenToggleButton = false
+        view.allowsVideoFrameAnalysis = false
+        view.showsSharingServiceButton = false
         view.videoGravity = .resizeAspect
         view.player = player
         return view

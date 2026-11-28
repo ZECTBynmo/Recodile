@@ -21,6 +21,10 @@ struct RecodileApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo Edit") { model.undoEdit() }.keyboardShortcut("z").disabled(!model.canUndo)
+                Button("Redo Edit") { model.redoEdit() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!model.canRedo)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Recording") { model.newRecording() }
                     .keyboardShortcut("n").disabled(model.phase != .preview)
@@ -45,6 +49,20 @@ struct RecodileApp: App {
                 .disabled(!model.canRecord && model.phase != .recording)
                 Button("Export…") { Task { await model.exportRecording() } }
                     .keyboardShortcut("e").disabled(model.phase != .preview)
+            }
+            CommandMenu("Timeline") {
+                Button("Play / Pause") { model.togglePlayback() }.keyboardShortcut(.space, modifiers: []).disabled(model.phase != .preview || model.preparingPreview)
+                Button("Split Selected Clip") { model.splitClip() }.keyboardShortcut("b").disabled(!model.canSplitSelected)
+                Button("Split All Tracks") { model.splitClip(allTracks: true) }.keyboardShortcut("b", modifiers: [.command, .shift]).disabled(!model.canEdit)
+                Button("Delete Selected Clip") { model.deleteClip() }.keyboardShortcut(.delete, modifiers: [.command]).disabled(!model.canEdit || model.selectedClip == nil)
+                Divider()
+                Button("Add Audio…") { Task { await model.importAudio() } }.keyboardShortcut("a", modifiers: [.command, .shift]).disabled(!model.canEdit)
+                Divider()
+                Button("Zoom In") { model.zoomTimeline(to: model.timelineZoom * 1.5) }.keyboardShortcut("=", modifiers: [.command]).disabled(!model.canNavigateTimeline)
+                Button("Zoom Out") { model.zoomTimeline(to: model.timelineZoom / 1.5) }.keyboardShortcut("-", modifiers: [.command]).disabled(!model.canNavigateTimeline)
+                Button("Fit Timeline") { model.fitTimeline() }.keyboardShortcut("0").disabled(!model.canNavigateTimeline)
+                Button("Zoom to Selection") { model.zoomToSelectedClip() }.keyboardShortcut("2").disabled(model.selectedClip == nil)
+                Button("Show Playhead") { model.revealPlayhead() }.keyboardShortcut("j").disabled(!model.canNavigateTimeline)
             }
         }
     }

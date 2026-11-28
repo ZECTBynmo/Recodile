@@ -29,7 +29,32 @@ final class AppModel: ObservableObject {
     @Published var recording: Recording?
     @Published var recentRecordings: [Recording] = []
     @Published var player: AVPlayer?
-    @Published var edits = EditSettings(duration: 0)
+    @Published var project: TimelineProject?
+    @Published var selectedClipID: UUID?
+    @Published var selectedTrackID: UUID?
+    @Published var playhead: Double = 0
+    @Published var isPlaying = false
+    @Published var waveformPeaks: [UUID: [Float]] = [:]
+    @Published var waveformErrors: Set<UUID> = []
+    @Published var timelineZoom: Double = 1
+    @Published var timelineStart: Double = 0
+    @Published var timelineExtent: Double = 1
+    @Published var timelineFollowsPlayhead = true
+    @Published var timelinePanMode = false
+    @Published var previewMuted = false
+    @Published var playbackSpeed: Float = 1
+    let timelineThumbnails = TimelineThumbnails()
+    @Published var rangeStart: Double = 0
+    @Published var rangeEnd: Double = 0
+    @Published var editorSaveMessage = "Edits saved automatically"
+    @Published var isImportingAudio = false
+    var undoProjects: [TimelineProject] = []
+    var redoProjects: [TimelineProject] = []
+    var previewTask: Task<Void, Never>?
+    var waveformTask: Task<Void, Never>?
+    var playerObserver: Any?
+    var playerEndObserver: Any?
+    var observedPlayer: AVPlayer?
     @Published var exportSize: ExportSize = .original
     @Published var exportProgress: Double = 0
     @Published var exportedURL: URL?
@@ -40,15 +65,15 @@ final class AppModel: ObservableObject {
     weak var mainWindow: NSWindow?
 
     private var ownApp: SCRunningApplication?
-    private var store: RecordingStore?
+    var store: RecordingStore?
     private var recorder: ScreenRecorder?
     private var pendingRecording: Recording?
-    private var prepared: PreparedVideo?
+    var prepared: PreparedVideo?
     private var countdownTask: Task<Void, Never>?
     private var thumbnailRevision = UUID()
     private var microphoneRevision = UUID()
     private let microphoneMonitor = MicrophoneMonitor()
-    private var previewRevision = UUID()
+    var previewRevision = UUID()
     private let regionSelector = RegionSelector()
     private let exporter = VideoExporter()
     private var hud: NSPanel?
@@ -318,6 +343,7 @@ final class AppModel: ObservableObject {
         do {
             let result = try await recorder.stop()
             take.cameraOffset = result.cameraOffset
+            take.audioSources = result.audioSources
             let asset = AVURLAsset(url: take.screenURL)
             take.duration = try await asset.load(.duration).seconds
             guard take.duration.isFinite, take.duration >= 0.1,
@@ -328,7 +354,7 @@ final class AppModel: ObservableObject {
             try store?.save(take)
             recentRecordings = try store?.load() ?? []
             await openRecording(take)
-            if let warning = result.cameraWarning { errorMessage = warning }
+            if let warning = result.warning { errorMessage = warning }
         } catch {
             phase = .setup
             errorMessage = error.localizedDescription
@@ -342,58 +368,15 @@ final class AppModel: ObservableObject {
         else { showMainWindow() }
     }
 
-    func openRecording(_ take: Recording) async {
-        guard ![.recording, .countdown, .starting, .exporting].contains(phase) else { return }
-        player?.pause()
-        recording = take
-        edits = EditSettings(duration: take.duration)
-        exportedURL = nil
-        phase = .preview
-        showMainWindow()
-        await rebuildPreview()
-    }
-
-    func rebuildPreview() async {
-        guard let recording, phase == .preview else { return }
-        let revision = UUID()
-        previewRevision = revision
-        preparingPreview = true
-        let position = player?.currentTime().seconds ?? 0
-        player?.pause()
-        do {
-            let video = try await VideoEditor.prepare(recording: recording, settings: edits)
-            guard previewRevision == revision else { return }
-            prepared = video
-            let item = video.playerItem()
-            item.forwardPlaybackEndTime = CMTime(seconds: edits.trimEnd, preferredTimescale: 600)
-            let player = AVPlayer(playerItem: item)
-            await player.seek(to: CMTime(seconds: max(edits.trimStart, min(position, edits.trimEnd)), preferredTimescale: 600))
-            guard previewRevision == revision else { return }
-            self.player = player
-        } catch {
-            guard previewRevision == revision else { return }
-            prepared = nil
-            player = nil
-            errorMessage = error.localizedDescription
-        }
-        if previewRevision == revision { preparingPreview = false }
-    }
-
-    func updateTrim() {
-        guard let player else { return }
-        exportedURL = nil
-        player.currentItem?.forwardPlaybackEndTime = CMTime(seconds: edits.trimEnd, preferredTimescale: 600)
-        player.currentItem?.reversePlaybackEndTime = CMTime(seconds: edits.trimStart, preferredTimescale: 600)
-        let time = player.currentTime().seconds
-        if time < edits.trimStart || time >= edits.trimEnd {
-            player.seek(to: CMTime(seconds: edits.trimStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        }
-    }
-
     func newRecording() {
         guard phase == .preview else { return }
         previewRevision = UUID()
         preparingPreview = false
+        previewTask?.cancel()
+        waveformTask?.cancel()
+        detachPlayerObserver()
+        project = nil
+        undoProjects = []; redoProjects = []
         player?.pause()
         player = nil
         prepared = nil
@@ -404,7 +387,7 @@ final class AppModel: ObservableObject {
     }
 
     func exportRecording() async {
-        guard phase == .preview, !preparingPreview, let recording, let prepared else { return }
+        guard phase == .preview, !preparingPreview, !isImportingAudio, let recording, let prepared else { return }
         showMainWindow()
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.mpeg4Movie]
@@ -416,7 +399,8 @@ final class AppModel: ObservableObject {
         panel.title = "Export recording"
         panel.prompt = "Export"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        let sourcePaths = [recording.screenURL, recording.cameraURL].compactMap { $0 }
+        let sourcePaths = ([recording.screenURL, recording.cameraURL].compactMap { $0 } +
+            (project?.sources.map { recording.directory.appendingPathComponent($0.filename) } ?? []))
             .map { $0.resolvingSymlinksInPath().standardizedFileURL }
         guard !sourcePaths.contains(destination.resolvingSymlinksInPath().standardizedFileURL) else {
             errorMessage = "Choose a different filename to preserve your original recording."
@@ -434,7 +418,7 @@ final class AppModel: ObservableObject {
         }
         defer { progressTask.cancel(); phase = .preview }
         do {
-            try await exporter.export(prepared, settings: edits, size: exportSize, to: destination)
+            try await exporter.export(prepared, settings: EditSettings(duration: prepared.duration), size: exportSize, to: destination)
             exportProgress = 1
             exportedURL = destination
         } catch {

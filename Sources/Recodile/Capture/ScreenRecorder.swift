@@ -27,6 +27,7 @@ final class ScreenRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
     private var recordingOutput: SCRecordingOutput?
     private var camera: CameraRecorder?
     private var observer: FirstFrameObserver?
+    private var audioOutputs: [CaptureAudioOutput] = []
     private var finishedResult: Result<Void, Error>?
     private var finishWaiter: CheckedContinuation<Void, Error>?
     private var startWaiter: CheckedContinuation<Void, Error>?
@@ -43,6 +44,13 @@ final class ScreenRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
         let observer = FirstFrameObserver()
         self.observer = observer
         try stream.addStreamOutput(observer, type: .screen, sampleHandlerQueue: DispatchQueue(label: "app.recodile.first-frame"))
+        audioOutputs = []
+        for (enabled, kind, type) in [(options.systemAudio, TimelineSource.Kind.systemAudio, SCStreamOutputType.audio),
+                                     (options.microphoneID != "off", TimelineSource.Kind.microphone, SCStreamOutputType.microphone)] where enabled {
+            let audio = CaptureAudioOutput(kind: kind, directory: recording.directory)
+            audioOutputs.append(audio)
+            try stream.addStreamOutput(audio, type: type, sampleHandlerQueue: audio.writer.sampleQueue)
+        }
         let outputConfig = SCRecordingOutputConfiguration()
         outputConfig.outputURL = recording.screenURL
         outputConfig.videoCodecType = .h264
@@ -73,17 +81,19 @@ final class ScreenRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
             stopRequested = true
             try? await stream.stopCapture()
             if let camera { _ = try? await camera.stop() }
+            for audio in audioOutputs { _ = try? await audio.writer.finish() }
+            audioOutputs = []
             self.camera = nil
             self.stream = nil
             throw error
         }
     }
 
-    func stop() async throws -> (cameraOffset: Double?, cameraWarning: String?) {
+    func stop() async throws -> (cameraOffset: Double?, audioSources: [RecordedAudio]?, warning: String?) {
         guard let stream else { throw MediaError.missingFrames }
         stopRequested = true
         var cameraTime: Double?
-        var cameraWarning: String?
+        var warnings: [String] = []
         // Stop both sources promptly; awaiting finalization must not lengthen either take.
         async let cameraResult: Result<Double?, Error> = finishCamera()
         do {
@@ -94,12 +104,25 @@ final class ScreenRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
         }
         switch await cameraResult {
         case .success(let time): cameraTime = time
-        case .failure(let error): cameraWarning = "The screen recording was saved, but the camera recording failed: \(error.localizedDescription)"
+        case .failure(let error): warnings.append("The screen recording was saved, but the camera recording failed: \(error.localizedDescription)")
+        }
+        var audioSources: [RecordedAudio] = []
+        var separateAudioFailed = false
+        for audio in audioOutputs {
+            do {
+                if let hostTime = try await audio.writer.finish(), let screenTime = observer?.firstHostTime {
+                    audioSources.append(RecordedAudio(kind: audio.kind, filename: audio.filename, offset: hostTime - screenTime))
+                }
+            } catch {
+                separateAudioFailed = true
+                warnings.append("\(audio.kind.label) could not be saved separately: \(error.localizedDescription). The combined audio in the screen recording will be used instead.")
+            }
         }
         defer {
             self.stream = nil
             recordingOutput = nil
             camera = nil
+            audioOutputs = []
         }
         try await withCheckedThrowingContinuation { continuation in
             if let finishedResult { continuation.resume(with: finishedResult) }
@@ -113,7 +136,7 @@ final class ScreenRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
             }
         }
         let offset = cameraTime.flatMap { cameraTime in observer?.firstHostTime.map { cameraTime - $0 } }
-        return (offset, cameraWarning)
+        return (offset, separateAudioFailed ? nil : audioSources, warnings.isEmpty ? nil : warnings.joined(separator: "\n\n"))
     }
 
     private func finishCamera() async -> Result<Double?, Error> {

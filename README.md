@@ -20,7 +20,7 @@ Alternatively, open `Recodile.xcodeproj`, select **Recodile**, and run. The app 
 2. Choose **Display**, **Window**, or **Area**. Area selection supports dragging on the selected display and Escape to cancel.
 3. Optionally select a microphone and camera. Selecting a microphone requests access and starts an input-level meter while the expanded recorder is visible; it doesn't save or play audio. Camera access is requested when starting a recording with the camera enabled. System audio, cursor visibility, click highlights, 30/60 fps, and a three-second countdown are configurable.
 4. Start recording. The app window hides; a movable floating control and menu-bar item let you stop. Recodile’s windows are excluded from display capture.
-5. Stop to open the native video preview. Trim the beginning/end, choose a background, or toggle the camera overlay.
+5. Stop to open the multitrack editor. Edit the screen recording, microphone, system audio, and any imported audio independently. Choose a background or toggle the camera overlay.
 6. Export an MP4 at original size or 1080p. Export has progress/cancellation and preserves an existing destination until the new file is complete.
 
 **⌘⇧R** starts/stops while Recodile is focused. **⌘E** exports; **⌘O** imports a video. The floating control and menu bar work while other apps are focused. The shortcut is not registered globally.
@@ -37,6 +37,19 @@ The native toolbar contains Recordings, Compact, and Record. Capture-source and 
 
 The source preview refreshes approximately once per second while the expanded recorder is visible. Preview and microphone monitoring stop when the UI is hidden, compact, or recording. Permission, loading, missing-source, missing-area, and preview-failure states have distinct messages. A preview-only failure can still permit recording, while a disconnected source disables Record and never silently selects another source. Window capture requires an explicit window selection.
 
+### Timeline editor
+
+- Video clips show actual captured frames, decoded on demand for the visible range and retained in a bounded memory cache. Click a clip to select and seek; drag to move it; drag either edge to trim. Trims stop at media boundaries, neighboring clips, and a one-frame minimum. The ruler's scale stays stable during edits; **Fit** reframes the edited duration.
+- Playback controls and the full-recording scrubber remain visible below the preview. **Space** plays/pauses; **← / →** step one frame; **Shift + ← / →** step one second. Start/end buttons, preview mute, and playback speed controls are always available. Preview mute/speed do not affect export.
+- The timeline ruler stays pinned when tracks scroll. Use **+ / −**, the zoom slider, or pinch to zoom; **Fit** (**⌘0**) shows the full edit, **Selection** (**⌘2**) frames the selected clip, and **Playhead** (**⌘J**) centers the playhead. Pan using the overview strip, left/right buttons, horizontal scrolling, Shift-scroll, or the hand tool (**H**; **V** returns to clip selection). Option-scroll zooms around the pointer. **Follow** keeps playback visible. Drag the divider above the timeline to resize it.
+- **⌘B** splits the selected clip; **⌘⇧B** splits every track at the playhead. Delete removes a selected clip and leaves a gap. **Cut Range** removes an interval from every track and closes the gap, keeping the camera aligned with the video. Shift-drag the ruler to mark a cut range.
+- The inspector separates **Clip** timing/mix settings from **Video** appearance/export settings. Pending clip edits keep **Apply Changes / Revert** visible; Return applies a numeric edit. The toolbar's inspector button gives the preview more room.
+- Audio tracks have decoded waveforms, independent mute/solo and volume controls. Audio clips have gain and fade-in/out controls. **Add Audio…** (**⌘⇧A**) copies a music or audio file into the recording and inserts it on its own track at the playhead.
+- **⌘Z / ⌘⇧Z** undo/redo edits in the current session. Valid edits, appearance, and mix settings are saved atomically to the recording and restored when reopened. Source media is never rewritten.
+- Preview and export use the same composition and audio mix. Gaps show the selected background; audio extending beyond the final video clip is retained in the export.
+
+Older recordings with mixed audio expose that existing mix as a single editable audio track. Separate microphone and system tracks are available for new captures; an already mixed recording cannot be separated into its original inputs.
+
 ### Menu bar and window controls
 
 Recodile stays in the menu bar whether its windows are visible or hidden. The **×** buttons in the compact bar and recording controls hide the UI. The native red window-close button hides the expanded window and retains the current preview/edit state. Hiding controls does not stop recording or exporting.
@@ -51,14 +64,14 @@ Use the Bite Window menu-bar icon to show the recorder/preview, choose full or c
 
 ## Storage and architecture
 
-Finalized takes are retained in `~/Library/Application Support/Recodile/Recordings/<UUID>/` and can be reopened from **Recordings**. Each contains `screen.mp4`, optional `camera.mov`, and a `recording.json` manifest. Import copies the original video into the library. Export never modifies these source files. Incomplete source files are retained if capture fails, but are not listed as completed recordings.
+Finalized takes are retained in `~/Library/Application Support/Recodile/Recordings/<UUID>/` and can be reopened from **Recordings**. Each contains `screen.mp4`, optional `camera.mov`, optional `microphone.m4a` and `system-audio.m4a`, and a `recording.json` manifest. `edits.json` holds the versioned timeline, mix, and appearance settings; imported audio is copied alongside the source files. Paths in the edit project are relative to the recording folder. Export never modifies these source files. Incomplete source files are retained if capture fails, but are not listed as completed recordings.
 
 - `Sources/Recodile/Capture`: source discovery, region selection, ScreenCaptureKit recording, and independent camera capture. Video is capped to a 3840-pixel longest edge with even dimensions.
-- `Sources/Recodile/AppModel.swift`: permissions and record/preview/export state transitions.
+- `Sources/Recodile/AppModel.swift`: permissions and record/preview/export state transitions; `EditorModel.swift` handles project editing, undo/redo, playback, and waveform loading.
 - `Sources/Recodile/Views`: SwiftUI setup/editor and AppKit video playback.
-- `Sources/RecodileCore`: recording library, coordinate conversion, shared preview/export composition, trimming, and safe export replacement.
+- `Sources/RecodileCore`: recording library, timeline validation and editing, audio writers and waveforms, shared preview/export composition, and safe export replacement.
 
-Camera and screen capture clocks are converted to the host clock to align separate source tracks. Preview and export use the same AVFoundation composition. Native `SCRecordingOutput` mixes microphone and system audio into the screen file on the supported macOS baseline; independent audio editing is a future extension.
+Camera, screen, and audio capture clocks are converted to the host clock to align separate source tracks. ScreenCaptureKit audio and microphone sample outputs are encoded into separate AAC files. Native `SCRecordingOutput` also retains its combined audio in the screen file as a fallback if a separate audio writer fails; the editor never plays both copies together. Preview and export use the same AVFoundation composition and audio mix.
 
 ## Verification
 
@@ -69,13 +82,13 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   -configuration Debug -destination 'platform=macOS' build
 ```
 
-Tests cover Retina dimensions, region coordinates, library relocation, invalid trim ranges, camera alignment/removal, audio preservation, decoded export pixels, export duration, and safe destination replacement. Small generated media fixtures are included; FFmpeg is not needed to build or test.
+Tests cover Retina dimensions, region coordinates, library relocation, legacy manifests, project validation/persistence, timeline splits and ripple cuts, fade preservation, independent audio encoding and offsets, waveforms, decoded export gain/mute/solo and timing, video gaps, camera alignment, export duration, and safe destination replacement. Small generated media fixtures are included; FFmpeg is not needed to build or test.
 
 For manual capture QA, `scripts/CaptureCheck.swift` provides a separate animated window. Verify display/window/area recording, a static screen, microphone plus system audio, camera, permission denial, countdown cancellation, repeated takes, and export cancellation. Hardware and privacy permissions require a real signed app session.
 
 ## Current scope
 
-This is a working first scaffold. It does not yet include automatic zooms, cursor smoothing, a multi-clip timeline, pause/resume, independent audio mixing, crash recovery, device mockups, or sharing/upload. Cursor/click effects are baked into screen capture; camera placement is currently fixed at bottom-right. Background framing and trim changes are session-local; reopening a take starts from the original footage.
+The editor supports one screen-video lane with multiple clips and independent audio lanes. It does not yet include multiple imported video sources, transitions, automatic zooms, cursor smoothing, capture pause/resume, crash recovery, device mockups, or sharing/upload. Cursor/click effects are baked into screen capture; camera placement is currently fixed at bottom-right. Undo history is session-local; saved timeline edits persist across launches.
 
 Development builds use ad-hoc signing. Distribution still needs a stable Developer ID identity, hardened runtime validation, notarization, and packaging. Xcode and script builds may appear as distinct permission requests if their signing requirements differ.
 
