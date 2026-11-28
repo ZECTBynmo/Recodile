@@ -16,6 +16,8 @@ The tag-triggered [release workflow](../.github/workflows/release.yml) runs test
 
 The workflow rejects a tag that doesn't match the app version or lacks release notes. Watch the Actions run through completion and verify the downloadable assets on the release page. Only a fully tested and packaged build reaches the publish step. GitHub CLI uploads the assets to a draft before publishing the release.
 
+To publish an existing tag manually, open **Actions → Release macOS app → Run workflow** on `main` and enter the version tag. The workflow checks out that exact tag; it does not package the current `main` branch. Use this if the initial tag push did not start a run. For a failed run, fix the cause and rerun it before a release has been published.
+
 ## Local output
 
 `./scripts/package-release.sh` writes to `build/release/vX.Y.Z/` without replacing the development app in `build/Recodile.app`:
