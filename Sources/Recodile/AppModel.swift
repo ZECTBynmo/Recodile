@@ -71,6 +71,7 @@ final class AppModel: ObservableObject {
     var prepared: PreparedVideo?
     private var countdownTask: Task<Void, Never>?
     private var thumbnailRevision = UUID()
+    private let capturePreviewGate = CapturePreviewGate()
     private var microphoneRevision = UUID()
     private let microphoneMonitor = MicrophoneMonitor()
     var previewRevision = UUID()
@@ -168,6 +169,12 @@ final class AppModel: ObservableObject {
     }
 
     func refreshThumbnail() async {
+        guard showsCapturePreview, !Task.isCancelled else { return }
+        capturePreviewGate.resume()
+        await capturePreviewGate.run { [self] in await captureThumbnail() }
+    }
+
+    private func captureThumbnail() async {
         let revision = UUID()
         thumbnailRevision = revision
         guard showsCapturePreview, let source = selectedSource, hasScreenPermission,
@@ -219,13 +226,9 @@ final class AppModel: ObservableObject {
 
     func runCapturePreview() async {
         guard showsCapturePreview else { invalidateThumbnail(); return }
-        // Refresh the catalog on entry/activation or explicit request, rather
-        // than changing menu choices beneath the pointer during selection.
+        // Source selection and the Refresh button request snapshots. Avoid
+        // repeatedly creating window-sharing contexts for a 1 Hz preview.
         await refreshSources()
-        while !Task.isCancelled && showsCapturePreview {
-            await refreshThumbnail()
-            do { try await Task.sleep(for: .seconds(thumbnailError == nil ? 1 : 3)) } catch { return }
-        }
     }
 
     func runMicrophoneMeter() async {
@@ -240,6 +243,7 @@ final class AppModel: ObservableObject {
         do {
             try await CaptureCatalog.authorize(.audio)
             try Task.checkCancellation()
+            guard microphoneRevision == revision, showsCapturePreview else { return }
             try await microphoneMonitor.start(deviceID: deviceID) { [weak self] level in
                 Task { @MainActor in
                     guard let self, self.microphoneRevision == revision else { return }
@@ -278,6 +282,7 @@ final class AppModel: ObservableObject {
         exportedURL = nil
         countdownTask = Task { [self] in
             do {
+                await capturePreviewGate.suspendAndDrain()
                 microphoneRevision = UUID()
                 microphoneMeterActive = false
                 microphoneLevel = 0
@@ -306,20 +311,17 @@ final class AppModel: ObservableObject {
                 pendingRecording = take
                 let recorder = ScreenRecorder()
                 self.recorder = recorder
-                recorder.onUnexpectedStop = { [weak self] error in
-                    guard let self, self.phase == .recording else { return }
-                    Task {
-                        await self.stopRecording()
-                        self.errorMessage = "Recording was interrupted: \(error.localizedDescription)"
-                    }
-                }
                 player?.pause()
                 mainWindow?.orderOut(nil)
                 compactPanel?.orderOut(nil)
-                try await recorder.start(filter: filter, options: options, recording: take)
+                try await recorder.start(filter: filter, windowID: source.window?.windowID, options: options, recording: take)
                 startedAt = Date()
                 phase = .recording
                 showRecordingHUD()
+                recorder.onAutomaticStop = { [weak self, weak recorder] in
+                    guard let self, let recorder, self.recorder === recorder else { return }
+                    Task { await self.stopRecording() }
+                }
             } catch is CancellationError {
                 phase = .setup
                 showRecorder()
@@ -327,6 +329,10 @@ final class AppModel: ObservableObject {
                 phase = .setup
                 errorMessage = error.localizedDescription
                 showRecorder()
+            }
+            if phase == .setup {
+                self.recorder = nil
+                pendingRecording = nil
             }
             countdownTask = nil
         }

@@ -64,9 +64,13 @@ enum CaptureCatalog {
     }
 
     static func configuration(filter: SCContentFilter, options: CaptureOptions) -> SCStreamConfiguration {
-        let config = SCStreamConfiguration()
         let size = options.kind == .area ? (options.region?.size ?? filter.contentRect.size) : filter.contentRect.size
-        let pixels = CaptureGeometry.pixelSize(points: size, scale: Double(filter.pointPixelScale))
+        return configuration(size: size, scale: Double(filter.pointPixelScale), options: options)
+    }
+
+    static func configuration(size: CGSize, scale: Double, options: CaptureOptions) -> SCStreamConfiguration {
+        let config = SCStreamConfiguration()
+        let pixels = CaptureGeometry.pixelSize(points: size, scale: scale)
         config.width = Int(pixels.width)
         config.height = Int(pixels.height)
         config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(options.frameRate))
@@ -77,12 +81,10 @@ enum CaptureCatalog {
         config.showMouseClicks = options.showClicks
         config.ignoreShadowsSingleWindow = true
         config.backgroundColor = captureBackground
-        config.capturesAudio = options.systemAudio
-        config.excludesCurrentProcessAudio = true
-        config.sampleRate = 48_000
-        config.channelCount = 2
-        config.captureMicrophone = options.microphoneID != "off"
-        if options.microphoneID != "off" { config.microphoneCaptureDeviceID = options.microphoneID }
+        // Own audio capture independently of the source window. ScreenCaptureKit's
+        // audio teardown crashed replayd when the captured app exited on macOS 26.
+        config.capturesAudio = false
+        config.captureMicrophone = false
         if options.kind == .area, let region = options.region { config.sourceRect = region }
         return config
     }

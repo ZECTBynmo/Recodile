@@ -11,7 +11,8 @@ let package = Package(
     targets: [
         .target(name: "RecodileCore"),
         .executableTarget(name: "Recodile", dependencies: ["RecodileCore"]),
-        .testTarget(name: "RecodileCoreTests", dependencies: ["RecodileCore"], resources: [.copy("Fixtures")])
+        .testTarget(name: "RecodileCoreTests", dependencies: ["RecodileCore"], resources: [.copy("Fixtures")]),
+        .testTarget(name: "RecodileCaptureTests", dependencies: ["Recodile"])
     ],
     swiftLanguageModes: [.v5]
 )

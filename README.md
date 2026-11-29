@@ -53,7 +53,9 @@ Stopping a recording opens the full preview/editor. **New recording** returns to
 
 The native toolbar contains Recordings, Compact, and Record. Capture-source and device controls sit above the preview; frame rate, cursor/click effects, and countdown live in **Recording Options**. The current options are summarized beneath the preview. The editor retains an appearance/export inspector, with Export in the toolbar.
 
-The source preview refreshes approximately once per second while the expanded recorder is visible. Preview and microphone monitoring stop when the UI is hidden, compact, or recording. Permission, loading, missing-source, missing-area, and preview-failure states have distinct messages. A preview-only failure can still permit recording, while a disconnected source disables Record and never silently selects another source. Window capture requires an explicit window selection.
+The source preview is a snapshot refreshed when the expanded recorder opens, when you choose a source, or when you click **Refresh**. Snapshot requests are serialized and finish before recording starts, avoiding repeated creation of system window-sharing contexts. Microphone monitoring stops when the UI is hidden, compact, or recording. Permission, loading, missing-source, missing-area, and preview-failure states have distinct messages. A preview-only failure can still permit recording, while a disconnected source disables Record and never silently selects another source. Window capture requires an explicit window selection.
+
+Closing the window being captured automatically stops the take, finalizes the screen video and enabled audio/camera tracks, and opens the saved recording in the editor. Minimizing the captured window does not end the take. Closing Recodile's own controls still only hides its UI.
 
 ### Timeline editor
 
@@ -95,7 +97,7 @@ Finalized takes are retained in `~/Library/Application Support/Recodile/Recordin
 - `Sources/Recodile/Views`: SwiftUI setup/editor and AppKit video playback.
 - `Sources/RecodileCore`: recording library, timeline validation and editing, audio writers and waveforms, shared preview/export composition, and safe export replacement.
 
-Camera, screen, and audio capture clocks are converted to the host clock to align separate source tracks. ScreenCaptureKit audio and microphone sample outputs are encoded into separate AAC files. Native `SCRecordingOutput` also retains its combined audio in the screen file as a fallback if a separate audio writer fails; the editor never plays both copies together. Preview and export use the same AVFoundation composition and audio mix.
+Camera, screen, and audio capture clocks are converted to the host clock to align separate source tracks. ScreenCaptureKit supplies video only. A private Core Audio process tap captures system audio from other apps; separate AVFoundation sessions capture microphone and camera input. Audio is always disabled on the ScreenCaptureKit stream, keeping audio shutdown independent of source-window destruction. Recodile owns the AVAssetWriter instances that produce H.264 `screen.mp4` and independent AAC audio files. Finalization does not depend on the capture service remaining connected after a window closes. A failed audio writer reports a warning while preserving the other tracks. Preview and export use the same AVFoundation composition and audio mix; exported MP4s include the mixed audio.
 
 ## Verification
 
@@ -106,9 +108,9 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   -configuration Debug -destination 'platform=macOS' build
 ```
 
-Tests cover Retina dimensions, region coordinates, library relocation, legacy manifests, project validation/persistence, timeline splits and ripple cuts, fade preservation, independent audio encoding and offsets, waveforms, decoded export gain/mute/solo and timing, video gaps, camera alignment, export duration, and safe destination replacement. Small generated media fixtures are included; FFmpeg is not needed to build or test.
+Tests cover audio-buffer ownership and encoding, video-only stream configuration, preview serialization, capture-stop races, local video finalization after transport failure, static-frame duration, writer failures, Retina dimensions, region coordinates, library relocation, legacy manifests, project validation/persistence, timeline splits and ripple cuts, fade preservation, independent audio encoding and offsets, waveforms, decoded export gain/mute/solo and timing, video gaps, camera alignment, export duration, and safe destination replacement. Small generated media fixtures are included; FFmpeg is not needed to build or test.
 
-For manual capture QA, `scripts/CaptureCheck.swift` provides a separate animated window. Verify display/window/area recording, a static screen, microphone plus system audio, camera, permission denial, countdown cancellation, repeated takes, and export cancellation. Hardware and privacy permissions require a real signed app session.
+For manual capture QA, `scripts/CaptureCheck.swift` provides a separate animated window with an optional two-second test tone. Verify display/window/area recording, a static screen, microphone plus system audio, camera, permission denial, countdown cancellation, repeated takes, and export cancellation. During window capture, minimize/restore the source, then close it or quit its app: recording should stop, appear in Recordings, reopen in the editor with each enabled audio track, and export a playable MP4. Hardware and privacy permissions require a real signed app session.
 
 ## Current scope
 
