@@ -70,7 +70,9 @@ final class AppearanceTests: XCTestCase {
             try await VideoExporter().export(prepared, settings: EditSettings(duration: prepared.duration), size: .original, to: destination)
             let exported = try await frame(AVURLAsset(url: destination))
             XCTAssertEqual(preview.width, 784); XCTAssertEqual(preview.height, 504)
-            let points = [(8, 8), (775, 495), (73, 73), (390, 250), (72, 250), (390, 430)]
+            // Sample inside the straight edge: H.264 chroma subsampling blends
+            // boundary pixels differently between hardware and software encoders.
+            let points = [(8, 8), (775, 495), (73, 73), (390, 250), (80, 250), (390, 430)]
             try compare(preview, exported, points: points)
             let background = try BackgroundArtwork.image(backdrop, size: prepared.videoComposition.renderSize)
             // The square source corner is clipped away, revealing the actual background.
