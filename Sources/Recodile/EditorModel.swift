@@ -6,15 +6,16 @@ import RecodileCore
 extension AppModel {
     var selectedClip: TimelineClip? { selectedClipID.flatMap { project?.clip($0) } }
     var selectedTrack: TimelineTrack? { project?.tracks.first { $0.id == selectedTrackID } }
-    var canEdit: Bool { phase == .preview && project != nil && !isImportingAudio }
-    var canUndo: Bool { canEdit && !undoProjects.isEmpty }
-    var canRedo: Bool { canEdit && !redoProjects.isEmpty }
+    var canEdit: Bool { phase == .preview && project != nil && !isImportingAudio && !isImportingWallpaper }
+    var canUndo: Bool { canEdit && appearanceAdjustmentOriginal == nil && !undoProjects.isEmpty }
+    var canRedo: Bool { canEdit && appearanceAdjustmentOriginal == nil && !redoProjects.isEmpty }
 
     func openRecording(_ take: Recording) async {
         guard ![.recording, .countdown, .starting, .exporting].contains(phase) else { return }
         previewTask?.cancel(); waveformTask?.cancel(); detachPlayerObserver()
         player?.pause(); player = nil; prepared = nil; project = nil
         recording = take; exportedURL = nil; playhead = 0; isPlaying = false
+        appearanceAdjustmentOriginal = nil
         undoProjects = []; redoProjects = []; waveformPeaks = [:]; waveformErrors = []
         timelineThumbnails.clear()
         phase = .preview; preparingPreview = true; showMainWindow()
@@ -50,13 +51,14 @@ extension AppModel {
             guard previewRevision == revision, !Task.isCancelled else { return }
             let newPlayer = AVPlayer(playerItem: video.playerItem())
             newPlayer.isMuted = previewMuted
-            let position = min(playhead, max(0, project.duration - 1.0 / 600))
+            let requestedPlayhead = playhead
+            let position = previewPosition(playhead, duration: project.duration)
             await newPlayer.seek(to: CMTime(seconds: position, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero)
             guard previewRevision == revision, !Task.isCancelled else { return }
             detachPlayerObserver()
             prepared = video; player = newPlayer; observedPlayer = newPlayer
-            if abs(playhead - position) > 0.0001 {
-                newPlayer.seek(to: CMTime(seconds: min(playhead, project.duration), preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+            if abs(playhead - requestedPlayhead) > 0.0001 {
+                newPlayer.seek(to: CMTime(seconds: previewPosition(playhead, duration: project.duration), preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
             }
             playerObserver = newPlayer.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self, weak newPlayer] time in
                 Task { @MainActor in
@@ -74,6 +76,8 @@ extension AppModel {
                         guard let self, let newPlayer, self.player === newPlayer else { return }
                         newPlayer.pause(); self.isPlaying = false
                         self.playhead = self.project?.duration ?? 0
+                        let position = self.previewPosition(self.playhead, duration: self.playhead)
+                        newPlayer.seek(to: CMTime(seconds: position, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero)
                     }
                 }
         } catch {
@@ -106,11 +110,17 @@ extension AppModel {
         selectedClipID = clip.id; selectedTrackID = track.id
     }
 
+    private func previewPosition(_ seconds: Double, duration: Double) -> Double {
+        // The timeline endpoint is outside the last composition instruction.
+        // Show the last frame while keeping the playhead at the requested endpoint.
+        min(max(0, seconds), max(0, duration - 1.0 / Double(max(1, recording?.frameRate ?? 30))))
+    }
+
     func seek(to seconds: Double) {
         guard seconds.isFinite, let project else { return }
         player?.pause(); isPlaying = false
         playhead = min(max(0, seconds), project.duration)
-        if !preparingPreview { player?.seek(to: CMTime(seconds: playhead, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) }
+        if !preparingPreview { player?.seek(to: CMTime(seconds: previewPosition(playhead, duration: project.duration), preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) }
     }
 
     func togglePlayback() {
@@ -128,12 +138,46 @@ extension AppModel {
             var next = original
             try change(&next); try next.validate()
             guard next != original else { return }
+            next.version = 2
             try store.saveProject(next, for: recording)
-            undoProjects.append(original)
+            if appearanceAdjustmentOriginal == nil { undoProjects.append(original) }
             if undoProjects.count > 100 { undoProjects.removeFirst() }
             redoProjects = []
             installEditedProject(next)
         } catch { errorMessage = error.localizedDescription }
+    }
+
+    func appearanceAdjustmentChanged(_ editing: Bool) {
+        if editing { appearanceAdjustmentOriginal = project }
+        else if let original = appearanceAdjustmentOriginal {
+            appearanceAdjustmentOriginal = nil
+            if let project, project != original, project.recordingID == original.recordingID {
+                undoProjects.append(original)
+                if undoProjects.count > 100 { undoProjects.removeFirst() }
+            }
+        }
+    }
+
+    func importWallpaper() async {
+        guard canEdit, let recording else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Choose a background image"
+        panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        isImportingWallpaper = true
+        defer { isImportingWallpaper = false }
+        do {
+            let filename = try await Task.detached {
+                try BackgroundArtwork.importImage(from: url, into: recording.directory)
+            }.value
+            guard self.recording?.id == recording.id, phase == .preview else { return }
+            isImportingWallpaper = false
+            changeProject {
+                if $0.framing == nil { $0.frameStyle = VideoFrameStyle() }
+                $0.wallpaperFilename = filename; $0.backdrop = .image
+            }
+        } catch { errorMessage = "Couldn’t add background: \(error.localizedDescription)" }
     }
 
     private func installEditedProject(_ next: TimelineProject) {

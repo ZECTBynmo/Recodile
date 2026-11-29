@@ -57,6 +57,14 @@ The source preview is a snapshot refreshed when the expanded recorder opens, whe
 
 Closing the window being captured automatically stops the take, finalizes the screen video and enabled audio/camera tracks, and opens the saved recording in the editor. Minimizing the captured window does not end the take. Closing Recodile's own controls still only hides its UI.
 
+### Video appearance
+
+In the editor, choose **Video → Appearance**. Pick a solid color, one of three gradients (Sunrise, Ocean, Dusk), a built-in wallpaper (Dunes or Aurora), or **Choose Image…** to use your own PNG, JPEG, HEIC, or TIFF. Custom images are copied into the recording folder, so moving or deleting the original image won't break a saved edit. Wallpapers fill the canvas without distortion, cropping from the center when needed.
+
+Adjust **Padding**, **Corners**, and **Shadow** to frame the recording. Padding is a percentage of the source's shorter edge; corner size scales with export resolution. **None** keeps the video unframed. Preview and export use the same compositor, including rounded camera overlays. Changes save automatically and support undo/redo; **Reset framing** restores the default frame without changing the background.
+
+Existing version-1 edit projects retain their original framing. Editing upgrades the project to version 2, which requires a build with appearance support to reopen; the original media stays untouched.
+
 ### Timeline editor
 
 ![Recodile’s editor with video thumbnails, separate microphone and system audio waveforms, playback controls, timeline zoom, and audio gain and fade settings](docs/images/editor.jpg)

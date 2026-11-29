@@ -111,12 +111,19 @@ public enum TimelineError: LocalizedError {
 }
 
 public struct TimelineProject: Codable, Equatable, Sendable {
-    public var version = 1
+    public var version = 2
     public var recordingID: UUID
     public var sources: [TimelineSource]
     public var tracks: [TimelineTrack]
     public var backdrop: Backdrop = .none
     public var showCamera = true
+    public var wallpaperFilename: String?
+    // Missing in version-1 projects: preserve the original square, unshadowed frame.
+    public var framing: VideoFrameStyle? = VideoFrameStyle()
+    public var frameStyle: VideoFrameStyle {
+        get { framing ?? .legacy }
+        set { framing = newValue; version = 2 }
+    }
     public var duration: Double { tracks.flatMap(\.clips).map(\.end).max() ?? 0 }
     public init(recordingID: UUID, sources: [TimelineSource], tracks: [TimelineTrack]) {
         self.recordingID = recordingID; self.sources = sources; self.tracks = tracks
@@ -133,7 +140,13 @@ public struct TimelineProject: Codable, Equatable, Sendable {
         return tracks[p.track].clips[p.clip]
     }
     public func validate() throws {
-        guard version == 1 else { throw TimelineError.unsupportedVersion }
+        guard (1...2).contains(version) else { throw TimelineError.unsupportedVersion }
+        try frameStyle.validate()
+        if let filename = wallpaperFilename {
+            guard !filename.isEmpty, filename == URL(fileURLWithPath: filename).lastPathComponent,
+                  ![".", ".."].contains(filename), !filename.contains("/"), !filename.contains("\\") else { throw TimelineError.invalidProject }
+        }
+        if backdrop == .image, wallpaperFilename == nil { throw TimelineError.missingSource }
         guard Set(sources.map(\.id)).count == sources.count,
               Set(tracks.map(\.id)).count == tracks.count,
               tracks.filter({ $0.kind == .video }).count == 1 else { throw TimelineError.invalidProject }

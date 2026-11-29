@@ -150,7 +150,7 @@ final class TimelineTests: XCTestCase {
         var p = project()
         p.sources[0].filename = "../private.mp4"
         XCTAssertThrowsError(try p.validate())
-        p = project(); p.version = 2
+        p = project(); p.version = 3
         XCTAssertThrowsError(try p.validate())
         p = project(); p.tracks[1].clips[0].volume = .infinity
         XCTAssertThrowsError(try p.validate())

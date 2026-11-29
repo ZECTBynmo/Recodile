@@ -48,6 +48,8 @@ final class AppModel: ObservableObject {
     @Published var rangeEnd: Double = 0
     @Published var editorSaveMessage = "Edits saved automatically"
     @Published var isImportingAudio = false
+    @Published var isImportingWallpaper = false
+    @Published var appearanceAdjustmentOriginal: TimelineProject?
     var undoProjects: [TimelineProject] = []
     var redoProjects: [TimelineProject] = []
     var previewTask: Task<Void, Never>?
@@ -393,7 +395,7 @@ final class AppModel: ObservableObject {
     }
 
     func exportRecording() async {
-        guard phase == .preview, !preparingPreview, !isImportingAudio, let recording, let prepared else { return }
+        guard phase == .preview, !preparingPreview, !isImportingAudio, !isImportingWallpaper, let recording, let prepared else { return }
         showMainWindow()
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.mpeg4Movie]

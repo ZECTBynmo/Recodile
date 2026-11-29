@@ -138,7 +138,7 @@ struct ContentView: View {
                         Label("Export…", systemImage: "square.and.arrow.up").fontWeight(.semibold)
                     }
                     .buttonStyle(RecorderPrimaryButtonStyle())
-                    .disabled(model.phase != .preview || model.preparingPreview || model.isImportingAudio || model.player == nil)
+                    .disabled(model.phase != .preview || model.preparingPreview || model.isImportingAudio || model.isImportingWallpaper || model.player == nil)
                 } else {
                     Button { model.beginRecording() } label: {
                         Label("Record", systemImage: "record.circle").fontWeight(.semibold)
@@ -174,7 +174,7 @@ struct ContentView: View {
     private var editorStage: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 14).fill(Color.black)
-            if let player = model.player { NativePlayer(player: player).clipShape(RoundedRectangle(cornerRadius: 14)) }
+            if let player = model.player { NativePlayer(player: player) }
             if model.preparingPreview { ProgressView().tint(.white).padding(20).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12)) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -183,42 +183,7 @@ struct ContentView: View {
 
     private var editorOptions: some View {
         Group {
-            VStack(alignment: .leading, spacing: 14) {
-                sectionTitle("Recording")
-                Text(model.recording?.title ?? "Recording").font(.system(size: 14, weight: .medium)).lineLimit(2)
-                if let recording = model.recording {
-                    Text("\(recording.width) × \(recording.height) · \(recording.frameRate) fps")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                    Text(recording.createdAt.formatted(date: .abbreviated, time: .shortened))
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 14) {
-                sectionTitle("Appearance")
-                Text("Background").font(.system(size: 12))
-                HStack(spacing: 12) {
-                    ForEach(Backdrop.allCases) { backdrop in
-                        Button {
-                            model.changeProject { $0.backdrop = backdrop }
-                        } label: {
-                            RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: backdrop.color))
-                                .frame(width: 44, height: 34)
-                                .overlay {
-                                    if backdrop == .none { Image(systemName: "nosign").font(.system(size: 14)).foregroundStyle(.white.opacity(0.65)) }
-                                }
-                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(model.project?.backdrop == backdrop ? recorderAccent : .primary.opacity(0.12), lineWidth: model.project?.backdrop == backdrop ? 3 : 1))
-                        }.buttonStyle(.plain).help(backdrop.rawValue).accessibilityLabel("\(backdrop.rawValue) background")
-                    }
-                }
-                Text(model.project?.backdrop.rawValue ?? "None").font(.system(size: 11)).foregroundStyle(.secondary)
-                if model.recording?.cameraURL != nil {
-                    Toggle("Camera overlay", isOn: Binding(
-                        get: { model.project?.showCamera ?? true },
-                        set: { value in model.changeProject { $0.showCamera = value } }
-                    )).toggleStyle(.switch).controlSize(.small)
-                }
-            }
+            AppearanceInspector(model: model)
             Divider()
             VStack(alignment: .leading, spacing: 14) {
                 sectionTitle("Export")
@@ -235,6 +200,16 @@ struct ContentView: View {
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
+            Divider()
+            DisclosureGroup("Recording details") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model.recording?.title ?? "Recording").lineLimit(2)
+                    if let recording = model.recording {
+                        Text("\(recording.width) × \(recording.height) · \(recording.frameRate) fps")
+                        Text(recording.createdAt.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }.font(.system(size: 11)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            }.font(.system(size: 12))
         }
         .disabled(model.phase == .exporting)
     }
@@ -285,19 +260,29 @@ private struct RecorderPrimaryButtonStyle: ButtonStyle {
 
 private struct NativePlayer: NSViewRepresentable {
     let player: AVPlayer
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.controlsStyle = .none
-        view.showsFullScreenToggleButton = false
-        view.allowsVideoFrameAnalysis = false
-        view.showsSharingServiceButton = false
-        view.videoGravity = .resizeAspect
-        view.player = player
+    func makeNSView(context: Context) -> PlayerSurface {
+        let view = PlayerSurface()
+        view.videoLayer.player = player
         return view
     }
-    func updateNSView(_ nsView: AVPlayerView, context: Context) {
-        if nsView.player !== player { nsView.player = player }
+    func updateNSView(_ nsView: PlayerSurface, context: Context) {
+        if nsView.videoLayer.player !== player { nsView.videoLayer.player = player }
     }
+}
+
+/// Keep the video in its native backing layer; SwiftUI owns the transport controls.
+private final class PlayerSurface: NSView {
+    var videoLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    override func makeBackingLayer() -> CALayer { AVPlayerLayer() }
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        videoLayer.videoGravity = .resizeAspect
+        videoLayer.cornerRadius = 14
+        videoLayer.masksToBounds = true
+        videoLayer.backgroundColor = NSColor.black.cgColor
+    }
+    required init?(coder: NSCoder) { nil }
 }
 
 struct RecordingHUD: View {

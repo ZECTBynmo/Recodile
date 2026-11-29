@@ -33,9 +33,10 @@ public enum TimelineComposer {
         let naturalSize = try await sourceVideo.load(.naturalSize)
         let bounds = CGRect(origin: .zero, size: naturalSize).applying(transform)
         let contentSize = CGSize(width: abs(bounds.width), height: abs(bounds.height))
-        let padding = project.backdrop == .none ? 0 : floor(min(contentSize.width, contentSize.height) * 0.045 / 2) * 2
+        let padding = project.frameStyle.inset(for: contentSize, backdrop: project.backdrop)
         let renderSize = CGSize(width: ceil((contentSize.width + padding * 2) / 2) * 2,
                                 height: ceil((contentSize.height + padding * 2) / 2) * 2)
+        let scene = try FrameScene(size: renderSize, contentSize: contentSize, project: project, directory: recording.directory)
         let composition = AVMutableComposition()
         guard let screen = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw MediaError.noVideo }
@@ -65,7 +66,7 @@ public enum TimelineComposer {
         }
 
         var cameraTrack: AVMutableCompositionTrack?
-        var cameraTransform: CGAffineTransform?
+        var cameraLayer: FrameLayer?
         var cameraRanges: [(Double, Double)] = []
         if project.showCamera, let url = recording.cameraURL, let offset = recording.cameraOffset {
             let asset = AVURLAsset(url: url)
@@ -76,12 +77,13 @@ public enum TimelineComposer {
             let cameraBounds = CGRect(origin: .zero, size: size).applying(preferred)
             let scale = min(contentSize.width * 0.24 / abs(cameraBounds.width), contentSize.height * 0.30 / abs(cameraBounds.height))
             let margin = max(16, contentSize.width * 0.025)
-            cameraTransform = preferred.concatenating(CGAffineTransform(translationX: -cameraBounds.minX, y: -cameraBounds.minY))
+            let cameraTransform = preferred.concatenating(CGAffineTransform(translationX: -cameraBounds.minX, y: -cameraBounds.minY))
                 .concatenating(CGAffineTransform(scaleX: scale, y: scale))
                 .concatenating(CGAffineTransform(translationX: padding + contentSize.width - abs(cameraBounds.width) * scale - margin,
                                                y: padding + contentSize.height - abs(cameraBounds.height) * scale - margin))
             cameraTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
             guard let cameraTrack else { throw MediaError.noVideo }
+            cameraLayer = try FrameLayer(trackID: cameraTrack.trackID, sourceSize: size, transform: cameraTransform, scene: scene)
             for clip in videoLane.clips.sorted(by: { $0.start < $1.start }) {
                 let originalStart = max(clip.sourceStart, offset + available.start.seconds)
                 let originalEnd = min(clip.sourceStart + clip.duration, offset + available.end.seconds)
@@ -97,28 +99,42 @@ public enum TimelineComposer {
             composition.insertEmptyTimeRange(range(composition.duration.seconds, duration - composition.duration.seconds))
         }
         let boundaries = Set([0, duration] + videoLane.clips.flatMap { [$0.start, $0.end] } + cameraRanges.flatMap { [$0.0, $0.1] }).sorted()
-        var instructions: [AVMutableVideoCompositionInstruction] = []
+        let screenLayer = try FrameLayer(trackID: screen.trackID, sourceSize: naturalSize,
+            transform: transform.concatenating(CGAffineTransform(translationX: padding - bounds.minX, y: padding - bounds.minY)), scene: scene)
+        var instructions: [AVVideoCompositionInstructionProtocol] = []
         for index in 0..<(boundaries.count - 1) {
             let start = boundaries[index], end = boundaries[index + 1], midpoint = (start + end) / 2
             guard end - start >= 1.0 / 60000 else { continue }
-            let instruction = AVMutableVideoCompositionInstruction()
-            instruction.timeRange = range(start, end - start)
-            instruction.backgroundColor = project.backdrop.cgColor
-            var layers: [AVMutableVideoCompositionLayerInstruction] = []
-            if videoLane.clips.contains(where: { $0.start <= midpoint && $0.end > midpoint }) {
-                let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: screen)
-                layer.setTransform(transform.concatenating(CGAffineTransform(translationX: padding - bounds.minX, y: padding - bounds.minY)), at: .zero)
-                layers.append(layer)
+            var layers: [FrameLayer] = []
+            if videoLane.clips.contains(where: { $0.start <= midpoint && $0.end > midpoint }) { layers.append(screenLayer) }
+            if let cameraLayer, cameraRanges.contains(where: { $0.0 <= midpoint && $0.1 > midpoint }) { layers.append(cameraLayer) }
+            if scene.styled {
+                instructions.append(FrameInstruction(range: range(start, end - start), scene: scene, layers: layers))
+            } else {
+                // Keep the native color pipeline and cheap passthrough when no
+                // framing is requested, including legacy untagged source files.
+                let instruction = AVMutableVideoCompositionInstruction()
+                instruction.timeRange = range(start, end - start)
+                instruction.backgroundColor = Backdrop.none.cgColor
+                instruction.layerInstructions = layers.reversed().compactMap { layer in
+                    guard let track = composition.track(withTrackID: layer.trackID) else { return nil }
+                    let native = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+                    native.setTransform(layer.sourceTransform, at: .zero)
+                    return native
+                }
+                instructions.append(instruction)
             }
-            if let cameraTrack, let cameraTransform, cameraRanges.contains(where: { $0.0 <= midpoint && $0.1 > midpoint }) {
-                let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: cameraTrack)
-                layer.setTransform(cameraTransform, at: .zero)
-                layers.insert(layer, at: 0)
-            }
-            instruction.layerInstructions = layers
-            instructions.append(instruction)
         }
         let videoComposition = AVMutableVideoComposition()
+        videoComposition.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid
+        if scene.styled {
+            // Artwork and CI output use sRGB. Tag both input conversion and output
+            // explicitly so player/image generation and H.264 export agree on colors.
+            videoComposition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+            videoComposition.colorTransferFunction = AVVideoTransferFunction_IEC_sRGB
+            videoComposition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+            videoComposition.customVideoCompositorClass = AppearanceCompositor.self
+        }
         videoComposition.renderSize = renderSize
         videoComposition.frameDuration = CMTime(value: 1, timescale: Int32(max(1, min(120, recording.frameRate))))
         videoComposition.instructions = instructions
